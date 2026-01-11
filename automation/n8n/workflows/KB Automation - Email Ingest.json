@@ -1,0 +1,622 @@
+{
+  "name": "KB Automation - Email Ingest",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "labelIds": [
+            "Label_4536571334391510127"
+          ]
+        },
+        "options": {}
+      },
+      "id": "b7bd5ecb-89db-4c7c-b311-476072c61455",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1,
+      "position": [
+        -544,
+        -440
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "3ZZ8fFYSEOmF7zpj",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "llama3.2:3b",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmOllama",
+      "typeVersion": 1,
+      "position": [
+        -24,
+        -456
+      ],
+      "id": "c4c9a7a6-1bd3-414d-9523-9b96ebd2fa11",
+      "name": "Ollama Model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "u5e8ojNqgowpH8kA",
+          "name": "Ollama account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "Analyze this email and return ONLY valid JSON with no additional text.\n\nRequired JSON structure:\n{\n  \"category\": \"work|relax|other\",\n  \"type\": \"task|note|link\",\n  \"priority\": \"high|medium|low\",\n  \"summary\": \"1-2 sentence description\",\n  \"topic_tags\": [\"tag1\", \"tag2\"]\n}\n\nEmail subject: {{ $json.subject || '(No Subject)' }}\nEmail body: {{ $json.text || $json.textPlain || '(Empty)' }}\n\nImportant:\n- Return ONLY the JSON object\n- topic_tags must be an array of 2-4 lowercase words\n- All field names must match exactly as shown",
+        "batching": {},
+        "options": {
+          "timeout": 15000,
+          "neverError": true
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.8,
+      "position": [
+        -96,
+        -680
+      ],
+      "id": "a6f10a39-61ce-4a61-8b87-e5577478e7d5",
+      "name": "Basic LLM Chain"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ true }}",
+                    "rightValue": "={{ true }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "equals"
+                    },
+                    "id": "default-ai-path"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tryAI"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -320,
+        -440
+      ],
+      "id": "01d77c9b-3101-4a14-a69e-f8cdc787503c",
+      "name": "Route: Use AI Analysis?"
+    },
+    {
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "// Fallback detection when AI fails\nconst email = $input.item.json;\n\n// Safe field access helpers\nconst subject = email.subject || '';\nconst bodyText = email.text || email.textPlain || '';\nconst fromText = email.from?.text || '';\n\n// Simple rule-based categorization\nlet type = 'note';  // default\nlet category = 'other';\nlet priority = 'medium';\nconst hasLinks = /https?:\\/\\/[^\\s]+/.test(bodyText);\n\n// Detect links\nif (hasLinks) {\n  type = 'link';\n}\n\n// Detect tasks\nconst taskKeywords = /\\b(todo|task|reminder|do |fix |call |email |buy |schedule)\\b/i;\nif (taskKeywords.test(subject) || taskKeywords.test(bodyText)) {\n  type = 'task';\n  priority = 'high';\n}\n\n// Try to detect work vs personal from sender/subject\nconst workKeywords = /\\b(work|project|meeting|deadline|client|urgent)\\b/i;\nif (workKeywords.test(subject) || workKeywords.test(fromText)) {\n  category = 'work';\n}\n\nconst relaxKeywords = /\\b(weekend|vacation|relax|rest|personal|home|family)\\b/i;\nif (relaxKeywords.test(subject)) {\n  category = 'relax';\n}\n\nreturn {\n  ...email,\n  ai_metadata: {\n    category: category,\n    type: type,\n    priority: priority,\n    summary: `Fallback: ${subject}`,\n    topic_tags: [],\n    hasLinks: hasLinks,\n    fallback_used: true\n  }\n};"
+      },
+      "id": "fallback-detection-node-001",
+      "name": "Fallback Detection (Rules)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -96,
+        -520
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "check-has-links",
+                    "leftValue": "={{ $json.ai_metadata?.hasLinks || /https?:\\/\\//.test($json.body_text || '') }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "id": "check-firecrawl-enabled",
+                    "leftValue": "={{ $vars.FIRECRAWL_ENABLED !== 'false' }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "extractURLs"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "skip-firecrawl",
+                    "leftValue": "={{ true }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "skipExtraction"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        256,
+        -752
+      ],
+      "id": "f2357276-84d7-4739-8453-823cf7cad616",
+      "name": "Route: Extract URL Content?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.firecrawl.dev/v0/scrape",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.FIRECRAWL_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"url\": \"{{ $json.body_text?.match(/https?:\\/\\/[^\\s]+/)?.[0] || '' }}\",\n  \"formats\": [\"markdown\", \"html\"],\n  \"onlyMainContent\": true\n}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        480,
+        -824
+      ],
+      "id": "c2aa4c98-e01d-427c-9653-4d50f353181e",
+      "name": "Extract URL Content (Firecrawl)"
+    },
+    {
+      "parameters": {
+        "mode": "append"
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        704,
+        -824
+      ],
+      "id": "f0a992c0-5ebe-44c1-8368-d89bc8161787",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:8000/kb/process-email",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "= {\n    \"email_id\": {{ JSON.stringify($json.email_id || 'unknown-email-' + Date.now()) }},\n    \"email_source\": {{ JSON.stringify($json.email_source || 'unknown') }},\n    \"subject\": {{ JSON.stringify($json.subject || '(No Subject)') }},\n    \"from_address\": {{ JSON.stringify($json.from_address || '') }},\n    \"from_name\": {{ JSON.stringify($json.from_name || '') }},\n    \"body_text\": {{ JSON.stringify($json.body_text || '') }},\n    \"body_html\": {{ JSON.stringify($json.body_html || '') }},\n    \"received_date\": {{ JSON.stringify($json.received_date || new Date().toISOString()) }},\n    \"ai_metadata\": {{ JSON.stringify($json.ai_metadata || {}) }},\n    \"firecrawl_content\": {{ JSON.stringify($json.markdown || $json.html || null) }},\n    \"attachments\": {{ JSON.stringify($json.attachments || []) }},\n    \"timestamp\": {{ JSON.stringify(new Date().toISOString()) }}\n  }",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "373072cb-c487-4aa6-ad97-a3bb701c5b03",
+      "name": "Save to KB (Enriched)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        928,
+        -752
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.statusCode }}",
+              "operation": "equal",
+              "value2": 200
+            }
+          ]
+        }
+      },
+      "id": "cdaf2020-2766-4639-810e-dbd6ab9bc6fe",
+      "name": "Verify KB Save (Enriched)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1152,
+        -752
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "d460607d-492b-4224-a3f1-f20df3a641ba",
+      "name": "KB Saved - Log Enriched",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1,
+      "position": [
+        1376,
+        -848
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "8a448fc6-6642-4ea6-a4fa-f16fe3223957",
+      "name": "KB Save Failed - Log Enriched Error",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1,
+      "position": [
+        1376,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:41184/notes?token=YOUR_JOPLIN_TOKEN_HERE",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "= {\n  \"title\": {{ JSON.stringify($json.subject || '(No Subject)') }},\n  \"body\": {{ JSON.stringify($json.body_html || $json.body_text || '(Empty)') }},\n  \"tags\": {{ JSON.stringify($json.ai_metadata?.topic_tags?.join(', ') || '') }},\n  \"source_url\": {{ JSON.stringify('mailto:' + ($json.from_address || '')) }},\n  \"is_todo\": {{ $json.ai_metadata?.type === 'task' ? 1 : 0 }}\n}",
+        "options": {
+          "timeout": 10000,
+          "neverError": true,
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "joplin-save-node-001",
+      "name": "Save to Joplin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        1200,
+        -824
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const trigger = $input.item.json;\n\n// Auto-detect trigger type\nconst triggerType = trigger.labelIds ? 'gmail' :\n                    trigger.uid ? 'imap' :\n                    'unknown';\n\nlet normalized = {\n  email_source: triggerType,\n  subject: trigger.subject || '(No Subject)',\n  received_date: trigger.internalDate || trigger.date || new Date().toISOString(),\n  attachments: trigger.attachments || [],\n  raw: trigger  // Keep original for debugging\n};\n\nif (triggerType === 'gmail') {\n  // Gmail normalization\n  normalized.email_id = trigger.id;\n  normalized.from_address = trigger.from?.value?.[0]?.address || trigger.from || '';\n  normalized.from_name = trigger.from?.value?.[0]?.name || '';\n  normalized.body_text = trigger.textPlain || trigger.text || '';\n  normalized.body_html = trigger.textAsHtml || trigger.html || '';\n\n} else if (triggerType === 'imap') {\n  // IMAP normalization (for future use)\n  normalized.email_id = String(trigger.uid);\n\n  // Parse \"John Doe <john@example.com>\" format\n  const fromMatch = (trigger.from || '').match(/(.+?)\\s*<(.+?)>/) || [null, '', trigger.from];\n  normalized.from_name = fromMatch[1]?.trim() || '';\n  normalized.from_address = fromMatch[2]?.trim() || trigger.from || '';\n\n  normalized.body_text = trigger.text || '';\n  normalized.body_html = trigger.html || '';\n\n} else {\n  // Unknown trigger - use safe defaults\n  console.warn('Unknown trigger type, using fallback normalization');\n  normalized.email_id = trigger.id || trigger.uid || 'unknown-' + Date.now();\n  normalized.from_address = String(trigger.from || '');\n  normalized.from_name = '';\n  normalized.body_text = trigger.text || trigger.textPlain || '';\n  normalized.body_html = trigger.html || trigger.textAsHtml || '';\n}\n\nreturn { json: normalized };"
+      },
+      "id": "a3ad618e-516d-4a93-8858-64f8245827aa",
+      "name": "Email Normalizer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        -440
+      ]
+    }
+  ],
+  "pinData": {
+    "Gmail Trigger": [
+      {
+        "json": {
+          "id": "19b8d3c56709179c",
+          "threadId": "19b8d3947ef759ab",
+          "labelIds": [
+            "UNREAD",
+            "IMPORTANT",
+            "Label_4536571334391510127",
+            "SENT",
+            "INBOX"
+          ],
+          "sizeEstimate": 997,
+          "headers": {
+            "mime-version": "MIME-Version: 1.0",
+            "date": "Date: Mon, 5 Jan 2026 00:18:20 -0800",
+            "message-id": "Message-ID: <CAGjfFzUy02Y3btJVi7Lc0PLOpmX6pv5euB6K_8iwpCY1VpQ97Q@mail.gmail.com>",
+            "subject": "Subject: Test:My First Knowledge Base Entry",
+            "from": "From: mo momo <mo256264@gmail.com>",
+            "to": "To: mo momo <mo256264@gmail.com>",
+            "content-type": "Content-Type: multipart/alternative; boundary=\"000000000000b2666f06479fb367\""
+          },
+          "html": "<div dir=\"ltr\">I am still in the cozy place,waiting for my workflow to actually work out,however,I noticed that I forget to add the KB-Input label,and send the test email before publishing the workflow.But no worries,I would try it again.</div>\n",
+          "text": "I am still in the cozy place,waiting for my workflow to actually work\nout,however,I noticed that I forget to add the KB-Input label,and send the\ntest email before publishing the workflow.But no worries,I would try it\nagain.\n",
+          "textAsHtml": "<p>I am still in the cozy place,waiting for my workflow to actually work<br/>out,however,I noticed that I forget to add the KB-Input label,and send the<br/>test email before publishing the workflow.But no worries,I would try it<br/>again.</p>",
+          "subject": "Test:My First Knowledge Base Entry",
+          "date": "2026-01-05T08:18:20.000Z",
+          "to": {
+            "value": [
+              {
+                "address": "mo256264@gmail.com",
+                "name": "mo momo"
+              }
+            ],
+            "html": "<span class=\"mp_address_group\"><span class=\"mp_address_name\">mo momo</span> &lt;<a href=\"mailto:mo256264@gmail.com\" class=\"mp_address_email\">mo256264@gmail.com</a>&gt;</span>",
+            "text": "\"mo momo\" <mo256264@gmail.com>"
+          },
+          "from": {
+            "value": [
+              {
+                "address": "mo256264@gmail.com",
+                "name": "mo momo"
+              }
+            ],
+            "html": "<span class=\"mp_address_group\"><span class=\"mp_address_name\">mo momo</span> &lt;<a href=\"mailto:mo256264@gmail.com\" class=\"mp_address_email\">mo256264@gmail.com</a>&gt;</span>",
+            "text": "\"mo momo\" <mo256264@gmail.com>"
+          },
+          "messageId": "<CAGjfFzUy02Y3btJVi7Lc0PLOpmX6pv5euB6K_8iwpCY1VpQ97Q@mail.gmail.com>"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Route: Use AI Analysis?": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fallback Detection (Rules)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Route: Extract URL Content?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Fallback Detection (Rules)": {
+      "main": [
+        [
+          {
+            "node": "Route: Extract URL Content?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Route: Extract URL Content?": {
+      "main": [
+        [
+          {
+            "node": "Extract URL Content (Firecrawl)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Extract URL Content (Firecrawl)": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Save to KB (Enriched)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to KB (Enriched)": {
+      "main": [
+        [
+          {
+            "node": "Verify KB Save (Enriched)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify KB Save (Enriched)": {
+      "main": [
+        [
+          {
+            "node": "KB Saved - Log Enriched",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Save to Joplin",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "KB Save Failed - Log Enriched Error",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Save to Joplin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "b7bd5ecb-89db-4c7c-b311-476072c61455": {
+      "main": [
+        [
+          {
+            "node": "Email Normalizer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "a3ad618e-516d-4a93-8858-64f8245827aa": {
+      "main": [
+        [
+          {
+            "node": "Route: Use AI Analysis?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "3bdc0f3f-b4c8-4f40-8910-127769f7f54a",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "cf43aef148f016c0ba1b5f993d4207e1f049fcdcefe2719f72a6a17c54fffc09"
+  },
+  "id": "MID8JuxrCbaIiG4r",
+  "tags": []
+}

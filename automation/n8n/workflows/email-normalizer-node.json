@@ -1,0 +1,13 @@
+{
+  "parameters": {
+    "jsCode": "const trigger = $input.item.json;\n\n// Auto-detect trigger type\nconst triggerType = trigger.labelIds ? 'gmail' :\n                    trigger.uid ? 'imap' :\n                    'unknown';\n\nlet normalized = {\n  email_source: triggerType,\n  subject: trigger.subject || '(No Subject)',\n  received_date: trigger.internalDate || trigger.date || new Date().toISOString(),\n  attachments: trigger.attachments || [],\n  raw: trigger  // Keep original for debugging\n};\n\nif (triggerType === 'gmail') {\n  // Gmail normalization\n  normalized.email_id = trigger.id;\n  normalized.from_address = trigger.from?.value?.[0]?.address || trigger.from || '';\n  normalized.from_name = trigger.from?.value?.[0]?.name || '';\n  normalized.body_text = trigger.textPlain || trigger.text || '';\n  normalized.body_html = trigger.textAsHtml || trigger.html || '';\n\n} else if (triggerType === 'imap') {\n  // IMAP normalization (for future use)\n  normalized.email_id = String(trigger.uid);\n\n  // Parse \"John Doe <john@example.com>\" format\n  const fromMatch = (trigger.from || '').match(/(.+?)\\s*<(.+?)>/) || [null, '', trigger.from];\n  normalized.from_name = fromMatch[1]?.trim() || '';\n  normalized.from_address = fromMatch[2]?.trim() || trigger.from || '';\n\n  normalized.body_text = trigger.text || '';\n  normalized.body_html = trigger.html || '';\n\n} else {\n  // Unknown trigger - use safe defaults\n  console.warn('Unknown trigger type, using fallback normalization');\n  normalized.email_id = trigger.id || trigger.uid || 'unknown-' + Date.now();\n  normalized.from_address = String(trigger.from || '');\n  normalized.from_name = '';\n  normalized.body_text = trigger.text || trigger.textPlain || '';\n  normalized.body_html = trigger.html || trigger.textAsHtml || '';\n}\n\nreturn { json: normalized };"
+  },
+  "id": "email-normalizer-placeholder-id",
+  "name": "Email Normalizer",
+  "type": "n8n-nodes-base.code",
+  "typeVersion": 2,
+  "position": [
+    200,
+    -528
+  ]
+}
